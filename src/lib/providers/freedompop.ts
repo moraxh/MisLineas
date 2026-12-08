@@ -33,10 +33,25 @@ function encryptCURP(curp: string): string {
   return encrypted.toString("base64");
 }
 
+// Since portal v2026.12.03.02 the processid header goes out encrypted with the
+// same AES key as the CURP; a plain one is rejected with 500 responseCode 5.
 function generateProcessId(): string {
   let id = "";
   for (let i = 0; i < 15; i++) id += Math.floor(Math.random() * 10).toString();
-  return `OMV${id}`;
+  return encryptCURP(`OMV${id}`);
+}
+
+// "No lines" now comes back as 403 with this code and message, not as an
+// empty subscription list; the portal itself shows "No hay líneas registradas".
+const NO_INFO_CODE = 8;
+const NO_INFO_MESSAGE = "No hay información disponible";
+
+function isNoInfo(data: Record<string, unknown> | null): boolean {
+  return (
+    data?.responseCode === NO_INFO_CODE &&
+    typeof data.responseMessage === "string" &&
+    data.responseMessage.startsWith(NO_INFO_MESSAGE)
+  );
 }
 
 const MAX_ATTEMPTS = 3;
@@ -85,6 +100,8 @@ async function fetchSubscriptions(encryptedCURP: string): Promise<FetchResult> {
     string,
     unknown
   > | null;
+
+  if (data && isNoInfo(data)) return { ok: true, data };
 
   if (!response.ok) {
     console.error(
@@ -146,9 +163,10 @@ export async function lookupCURPInFreedompop(
   const data = result.data;
 
   if (
-    data.responseCode === 0 &&
-    Array.isArray(data.subscription) &&
-    data.subscription.length === 0
+    isNoInfo(data) ||
+    (data.responseCode === 0 &&
+      Array.isArray(data.subscription) &&
+      data.subscription.length === 0)
   ) {
     return FREEDOMPOP_PROVIDERS.map((company) => ({
       company,
